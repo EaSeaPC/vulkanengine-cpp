@@ -22,10 +22,6 @@
 constexpr unsigned int FRAME_OVERLAP = 3;
 constexpr bool RESIZABLE = false;
 
-struct DrawContext {
-  std::vector<RenderObject> OpaqueSurfaces;
-};
-
 struct MeshNode : public Node {
   std::shared_ptr<MeshAsset> mesh;
   virtual void Draw(const glm::mat4 &topMat, DrawContext &ctx) override;
@@ -78,6 +74,18 @@ public:
   VkExtent2D _drawExtent;
   float renderScale = 1.f;
 
+  AllocatedImage _whiteImage;
+  AllocatedImage _blackImage;
+  AllocatedImage _greyImage;
+  AllocatedImage _errorCheckerboardImage;
+
+  AllocatedBuffer create_buffer(size_t allocSize, VkBufferUsageFlags usage,
+                                VmaMemoryUsage memoryUsage);
+  void destroy_buffer(const AllocatedBuffer &buff);
+
+  VkSampler _defaultSamplerLinear;
+  VkSampler _defaultSamplerNearest;
+
   VmaAllocator _allocator;
   DeletionQueue _mainDeletionQueue;
 
@@ -86,6 +94,7 @@ public:
 
   DrawContext mainDrawContext;
   std::unordered_map<std::string, std::shared_ptr<Node>> loadedNodes;
+  std::unordered_map<std::string, std::shared_ptr<LoadedGLTF>> loadedScenes;
 
   // initializes everything in the engine
   void init();
@@ -103,6 +112,13 @@ public:
 
   GPUMeshBuffers uploadMesh(std::span<uint32_t> indices,
                             std::span<Vertex> vertices);
+
+  AllocatedImage create_image(VkExtent3D size, VkFormat format,
+                              VkImageUsageFlags usage, bool mipmapped = false);
+  AllocatedImage create_image(void *data, VkExtent3D size, VkFormat format,
+                              VkImageUsageFlags usage, bool mipmapped = false);
+
+  void destroy_image(const AllocatedImage &img);
 
 private:
   std::mt19937 rnd;
@@ -159,14 +175,6 @@ private:
   // temp for monkey with texture
   VkDescriptorSetLayout _singleImageDescriptorLayout;
 
-  AllocatedImage _whiteImage;
-  AllocatedImage _blackImage;
-  AllocatedImage _greyImage;
-  AllocatedImage _errorCheckerboardImage;
-
-  VkSampler _defaultSamplerLinear;
-  VkSampler _defaultSamplerNearest;
-
   std::vector<ComputeEffect> backgroundEffects;
   int currentBackgroundEffect{0};
 
@@ -187,16 +195,6 @@ private:
   void create_swapchain(uint32_t width, uint32_t height);
   void resize_swapchain();
   void destroy_swapchain();
-
-  AllocatedBuffer create_buffer(size_t allocSize, VkBufferUsageFlags usage,
-                                VmaMemoryUsage memoryUsage);
-  void destroy_buffer(const AllocatedBuffer &buff);
-
-  AllocatedImage create_image(VkExtent3D size, VkFormat format,
-                              VkImageUsageFlags usage, bool mipmapped = false);
-  AllocatedImage create_image(void *data, VkExtent3D size, VkFormat format,
-                              VkImageUsageFlags usage, bool mipmapped = false);
-  void destroy_image(const AllocatedImage &img);
 
   void make_draw_image(bool isResize);
 

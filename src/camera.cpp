@@ -111,8 +111,8 @@ void Camera::update() {
 }
 
 void Camera::generateMatrices() {
-  this->rot = glm::rotate(glm::mat4(1.f), pitch, glm::vec3(1.f, 0.f, 0.f));
-  this->rot = glm::rotate(this->rot, yaw, glm::vec3(0.f, -1.f, 0.f));
+  this->rot = glm::rotate(glm::mat4(1.f), yaw, glm::vec3(0.f, -1.f, 0.f));
+  this->rot = glm::rotate(this->rot, pitch, glm::vec3(1.f, 0.f, 0.f));
 
   this->view = glm::translate(glm::mat4(1.f), this->pos);
   this->view = glm::inverse(this->view * this->rot);

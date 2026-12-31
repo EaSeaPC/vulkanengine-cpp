@@ -7,7 +7,7 @@
 class Camera {
   // NOTE: everything in radians please
 public:
-  float inv_mouse_sensitivity = 200.f;
+  float inv_mouse_sensitivity = 500.f;
   float speed = 0.5f;
 
   glm::mat4 getViewMatrix();

@@ -27,12 +27,14 @@
 #include <SDL_vulkan.h>
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstring>
 #include <emmintrin.h>
 #include <iterator>
 #include <memory>
 #include <random>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -223,6 +225,13 @@ void VulkanEngine::init() {
 
   init_default_data();
 
+  std::string structure_path = {"./assets/structure.glb"};
+  auto structureFile = loadGltf(this, structure_path);
+
+  assert(structureFile.has_value());
+
+  loadedScenes["structure"] = *structureFile;
+
   // everything went fine
   _isInitialized = true;
 }
@@ -231,6 +240,8 @@ void VulkanEngine::cleanup() {
   if (_isInitialized) {
 
     vkDeviceWaitIdle(_device);
+
+    loadedScenes.clear();
 
     for (int i = 0; i < FRAME_OVERLAP; i++) {
       vkDestroyCommandPool(_device, _frames[i]._commandPool, nullptr);
@@ -1136,12 +1147,14 @@ GPUMeshBuffers VulkanEngine::uploadMesh(std::span<uint32_t> indices,
 
 void VulkanEngine::update_scene() {
   mainDrawContext.OpaqueSurfaces.clear();
+  mainDrawContext.TransparentSurfaces.clear();
   mainCamera->update();
 
   glm::mat4 model = glm::mat4(1.0f);
   model = glm::translate(model, monkey_model.location);
   model *= monkey_model.createYawPitchRotation();
-  loadedNodes["Suzanne"]->Draw(model, mainDrawContext);
+  // loadedNodes["Suzanne"]->Draw(model, mainDrawContext);
+  loadedScenes["structure"]->Draw(model, mainDrawContext);
 
   for (int x = -3; x < 3; ++x) {
     const glm::mat4 cubeTranslation = glm::translate(
@@ -1248,8 +1261,7 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd) {
                        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
     writer.update_set(_device, imageSet);
   }
-
-  for (const RenderObject &draw : mainDrawContext.OpaqueSurfaces) {
+  auto draw = [&](const RenderObject &draw) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                       draw.material->pipeline->pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -1268,6 +1280,14 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd) {
                        VK_SHADER_STAGE_VERTEX_BIT, 0,
                        sizeof(GPUDrawPushConstants), &pushConstants);
     vkCmdDrawIndexed(cmd, draw.indexCount, 1, draw.firstIndex, 0, 0);
+  };
+
+  for (auto &r : mainDrawContext.OpaqueSurfaces) {
+    draw(r);
+  }
+
+  for (auto &r : mainDrawContext.TransparentSurfaces) {
+    draw(r);
   }
 
   vkCmdEndRendering(cmd);
@@ -1421,6 +1441,9 @@ void VulkanEngine::run() {
         if (e.window.event == SDL_WINDOWEVENT_RESTORED) {
           stop_rendering = false;
         }
+        if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+          resize_requested = true;
+        }
       }
 
       if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE) {
@@ -1494,6 +1517,8 @@ void VulkanEngine::run() {
           // ImGui::SliderFloat3("RC", (float *)&view_settings.rotation,
           // -glm::radians(180.f), glm::radians(180.f));
           ImGui::Text("Speed", mainCamera->speed);
+          ImGui::SliderFloat("Sensitivity", &mainCamera->inv_mouse_sensitivity,
+                             100.0f, 800.0f);
           ImGui::SliderFloat("FOV", (float *)&fov_user, 0, 180.f);
         }
         ImGui::End();

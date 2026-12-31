@@ -157,30 +157,3 @@ struct RenderObject {
   glm::mat4 transform;
   VkDeviceAddress vertexBufferAddress;
 };
-
-struct DrawContext;
-
-class IRenderable {
-  virtual void Draw(const glm::mat4 &topMat, DrawContext &ctx) = 0;
-};
-
-struct Node : public IRenderable {
-  std::weak_ptr<Node> parent;
-  std::vector<std::shared_ptr<Node>> children;
-
-  glm::mat4 localTransform;
-  glm::mat4 worldTransform;
-
-  void refreshTransform(const glm::mat4 &parentMat) {
-    worldTransform = parentMat * localTransform;
-    for (auto &c : children) {
-      c->refreshTransform(worldTransform);
-    }
-  }
-
-  virtual void Draw(const glm::mat4 &topMat, DrawContext &ctx) {
-    for (auto &c : children) {
-      c->Draw(topMat, ctx);
-    }
-  }
-};
