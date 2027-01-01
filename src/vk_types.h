@@ -31,6 +31,12 @@
     }                                                                          \
   } while (0)
 
+struct Bounds {
+  glm::vec3 origin;
+  float sphereRadius;
+  glm::vec3 extents;
+};
+
 struct ComputePushConstants {
   glm::vec4 color1;
   glm::vec4 color2;
@@ -153,6 +159,8 @@ struct RenderObject {
 
   VkBuffer indexBuffer;
   MaterialInstance *material;
+
+  Bounds bounds;
 
   glm::mat4 transform;
   VkDeviceAddress vertexBufferAddress;

@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "fastgltf/types.hpp"
+#include "glm/ext/vector_float3.hpp"
 #include "vk_descriptors.h"
 #include <filesystem>
 #include <memory>
@@ -16,6 +17,7 @@ struct GLTFMaterial {
 struct GeoSurface {
   uint32_t startIndex;
   uint32_t count;
+  Bounds bounds;
   std::shared_ptr<GLTFMaterial> material;
 };
 

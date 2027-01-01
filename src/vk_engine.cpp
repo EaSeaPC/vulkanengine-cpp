@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <cstring>
 #include <emmintrin.h>
+#include <iostream>
 #include <iterator>
 #include <memory>
 #include <random>
@@ -53,6 +54,47 @@
 #include <thread>
 #include <vulkan/vulkan_core.h>
 
+bool isVisible(const RenderObject &obj, const glm::mat4 &viewproj) {
+  std::array<glm::vec3, 8> corners{
+      glm::vec3{1, 1, 1},    //
+      glm::vec3{1, 1, -1},   //
+      glm::vec3{1, -1, 1},   //
+      glm::vec3{1, -1, -1},  //
+      glm::vec3{-1, 1, 1},   //
+      glm::vec3{-1, 1, -1},  //
+      glm::vec3{-1, -1, 1},  //
+      glm::vec3{-1, -1, -1}, //
+  };
+
+  glm::mat4 matrix = viewproj * obj.transform;
+
+  glm::vec3 min = {1.5, 1.5, 1.5};
+  glm::vec3 max = {-1.5, -1.5, -1.5};
+
+  for (int c = 0; c < 8; c++) {
+    // project each corner into clip space
+    glm::vec4 v =
+        matrix *
+        glm::vec4(obj.bounds.origin + (corners[c] * obj.bounds.extents), 1.f);
+
+    // perspective correction
+    v.x = v.x / abs(v.w);
+    v.y = v.y / abs(v.w);
+    v.z = v.z / abs(v.w);
+
+    min = glm::min(glm::vec3{v.x, v.y, v.z}, min);
+    max = glm::max(glm::vec3{v.x, v.y, v.z}, max);
+  }
+
+  // check the clip space box is within the view
+  if (min.z > 1.f || max.z < 0.f || min.x > 1.f || max.x < -1.f ||
+      min.y > 1.f || max.y < -1.f) {
+    return false;
+  } else {
+    return true;
+  }
+}
+
 void MeshNode::Draw(const glm::mat4 &topMat, DrawContext &ctx) {
   glm::mat4 nodeMatrix = topMat * worldTransform;
   for (auto &s : mesh->surfaces) {
@@ -61,11 +103,16 @@ void MeshNode::Draw(const glm::mat4 &topMat, DrawContext &ctx) {
     def.firstIndex = s.startIndex;
     def.indexBuffer = mesh->buffers.indexBuffer.buffer;
     def.material = &s.material->data;
+    def.bounds = s.bounds;
 
     def.transform = nodeMatrix;
     def.vertexBufferAddress = mesh->buffers.vertexBufferAddress;
 
-    ctx.OpaqueSurfaces.push_back(def);
+    if (s.material->data.passType == MaterialPass::Transparent) {
+      ctx.TransparentSurfaces.push_back(def);
+    } else {
+      ctx.OpaqueSurfaces.push_back(def);
+    }
   }
   Node::Draw(topMat, ctx);
 }
@@ -231,6 +278,13 @@ void VulkanEngine::init() {
   assert(structureFile.has_value());
 
   loadedScenes["structure"] = *structureFile;
+
+  structure_path = {"./assets/sponza-png.glb"};
+  structureFile = loadGltf(this, structure_path);
+
+  assert(structureFile.has_value());
+
+  loadedScenes["sponza-png"] = *structureFile;
 
   // everything went fine
   _isInitialized = true;
@@ -1153,16 +1207,21 @@ void VulkanEngine::update_scene() {
   glm::mat4 model = glm::mat4(1.0f);
   model = glm::translate(model, monkey_model.location);
   model *= monkey_model.createYawPitchRotation();
-  // loadedNodes["Suzanne"]->Draw(model, mainDrawContext);
+  loadedNodes["Suzanne"]->Draw(model, mainDrawContext);
+  model = glm::mat4(1.0f);
+  model = glm::translate(model, glm::vec3(0.0, 0.0, -50.0));
   loadedScenes["structure"]->Draw(model, mainDrawContext);
+  model = glm::mat4(1.0f);
+  model = glm::translate(model, glm::vec3(0.0, 0.0, 100.0));
+  loadedScenes["sponza-png"]->Draw(model, mainDrawContext);
 
-  for (int x = -3; x < 3; ++x) {
-    const glm::mat4 cubeTranslation = glm::translate(
-        glm::mat4{1.0f}, glm::vec3{static_cast<float>(x), 1.0f, 0.0f});
-    const glm::mat4 cubeScale = glm::scale(glm::mat4{1.0f}, glm::vec3{0.2f});
-
-    loadedNodes["Cube"]->Draw(cubeTranslation * cubeScale, mainDrawContext);
-  }
+  // for (int x = -3; x < 3; ++x) {
+  //   const glm::mat4 cubeTranslation = glm::translate(
+  //       glm::mat4{1.0f}, glm::vec3{static_cast<float>(x), 1.0f, 0.0f});
+  //   const glm::mat4 cubeScale = glm::scale(glm::mat4{1.0f}, glm::vec3{0.2f});
+  //
+  //   loadedNodes["Cube"]->Draw(cubeTranslation * cubeScale, mainDrawContext);
+  // }
 
   // glm::mat4 view = glm::mat4(1.f);
   // view = glm::translate(view, -view_settings.location);
@@ -1203,6 +1262,25 @@ void VulkanEngine::draw_background(VkCommandBuffer cmd) {
 
 void VulkanEngine::draw_geometry(VkCommandBuffer cmd) {
 
+  std::vector<uint32_t> opaque_draws;
+  opaque_draws.reserve(mainDrawContext.OpaqueSurfaces.size());
+  for (int i = 0; i < mainDrawContext.OpaqueSurfaces.size(); i++) {
+    if (isVisible(mainDrawContext.OpaqueSurfaces[i], sceneData.projview)) {
+      opaque_draws.push_back(i);
+    }
+  }
+  std::sort(opaque_draws.begin(), opaque_draws.end(),
+            [&](const auto &iA, const auto &iB) {
+              const RenderObject &A = mainDrawContext.OpaqueSurfaces[iA];
+              const RenderObject &B = mainDrawContext.OpaqueSurfaces[iB];
+              if (A.material == B.material) {
+                return A.indexBuffer < B.indexBuffer;
+              } else {
+                return A.material < B.material;
+              }
+            });
+
+  auto start = std::chrono::system_clock::now();
   AllocatedBuffer gpuSceneDataBuffer =
       create_buffer(sizeof(GPUSceneData), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                     VMA_MEMORY_USAGE_CPU_TO_GPU);
@@ -1261,29 +1339,69 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd) {
                        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
     writer.update_set(_device, imageSet);
   }
-  auto draw = [&](const RenderObject &draw) {
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                      draw.material->pipeline->pipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            draw.material->pipeline->layout, 0, 1,
-                            &globalDescriptor, 0, nullptr);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            draw.material->pipeline->layout, 1, 1,
-                            &draw.material->materialSet, 0, nullptr);
-    vkCmdBindIndexBuffer(cmd, draw.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
 
-    GPUDrawPushConstants pushConstants;
-    pushConstants.vertexBuffer = draw.vertexBufferAddress;
-    pushConstants.worldMatrix = draw.transform;
+  MaterialPipeline *lastPipeline = nullptr;
+  MaterialInstance *lastMaterial = nullptr;
+  VkBuffer lastIndexBuffer = VK_NULL_HANDLE;
 
-    vkCmdPushConstants(cmd, draw.material->pipeline->layout,
+  auto draw = [&](const RenderObject &r) {
+    if (r.material != lastMaterial) {
+      lastMaterial = r.material;
+      // rebind pipeline and descriptors if the material changed
+      if (r.material->pipeline != lastPipeline) {
+
+        lastPipeline = r.material->pipeline;
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          r.material->pipeline->pipeline);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                r.material->pipeline->layout, 0, 1,
+                                &globalDescriptor, 0, nullptr);
+
+        VkViewport viewport = {};
+        viewport.x = 0;
+        viewport.y = 0;
+        viewport.width = (float)_windowExtent.width;
+        viewport.height = (float)_windowExtent.height;
+        viewport.minDepth = 0.f;
+        viewport.maxDepth = 1.f;
+
+        vkCmdSetViewport(cmd, 0, 1, &viewport);
+
+        VkRect2D scissor = {};
+        scissor.offset.x = 0;
+        scissor.offset.y = 0;
+        scissor.extent.width = _windowExtent.width;
+        scissor.extent.height = _windowExtent.height;
+
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+      }
+
+      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              r.material->pipeline->layout, 1, 1,
+                              &r.material->materialSet, 0, nullptr);
+    }
+    // rebind index buffer if needed
+    if (r.indexBuffer != lastIndexBuffer) {
+      lastIndexBuffer = r.indexBuffer;
+      vkCmdBindIndexBuffer(cmd, r.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+    }
+    // calculate final mesh matrix
+    GPUDrawPushConstants push_constants;
+    push_constants.worldMatrix = r.transform;
+    push_constants.vertexBuffer = r.vertexBufferAddress;
+
+    vkCmdPushConstants(cmd, r.material->pipeline->layout,
                        VK_SHADER_STAGE_VERTEX_BIT, 0,
-                       sizeof(GPUDrawPushConstants), &pushConstants);
-    vkCmdDrawIndexed(cmd, draw.indexCount, 1, draw.firstIndex, 0, 0);
+                       sizeof(GPUDrawPushConstants), &push_constants);
+
+    vkCmdDrawIndexed(cmd, r.indexCount, 1, r.firstIndex, 0, 0);
+    // stats
+    stats.drawcall_count++;
+    stats.triangle_count += r.indexCount / 3;
   };
 
-  for (auto &r : mainDrawContext.OpaqueSurfaces) {
-    draw(r);
+  for (auto &r : opaque_draws) {
+    draw(mainDrawContext.OpaqueSurfaces[r]);
   }
 
   for (auto &r : mainDrawContext.TransparentSurfaces) {
@@ -1291,6 +1409,11 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd) {
   }
 
   vkCmdEndRendering(cmd);
+
+  auto end = std::chrono::system_clock::now();
+  auto elapsed =
+      std::chrono::duration_cast<std::chrono::microseconds>(end - start);
+  stats.mesh_draw_time = elapsed.count() / 1000.f;
 }
 
 void VulkanEngine::draw_imgui(VkCommandBuffer cmd,
@@ -1429,6 +1552,7 @@ void VulkanEngine::run() {
   // main loop
   while (!bQuit) {
     // Handle events on queue
+    auto start = std::chrono::system_clock::now();
     while (SDL_PollEvent(&e) != 0) {
       // close the window when user alt-f4s or clicks the X button
       if (e.type == SDL_QUIT)
@@ -1523,10 +1647,26 @@ void VulkanEngine::run() {
         }
         ImGui::End();
       }
+
+      if (ImGui::Begin("Stats")) {
+        ImGui::Text("frametime %f ms", stats.frametime);
+        ImGui::Text("draw time %f ms", stats.mesh_draw_time);
+        ImGui::Text("update time %f ms", stats.scene_update_time);
+        ImGui::Text("triangles %i", stats.triangle_count);
+        ImGui::Text("draws %i", stats.drawcall_count);
+        stats.drawcall_count = 0;
+        stats.triangle_count = 0;
+        ImGui::End();
+      }
     }
 
     ImGui::Render();
 
     draw();
+
+    auto end = std::chrono::system_clock::now();
+    auto elapsed =
+        std::chrono::duration_cast<std::chrono::microseconds>(end - start);
+    stats.frametime = elapsed.count() / 1000.f;
   }
 }

@@ -27,6 +27,14 @@ struct MeshNode : public Node {
   virtual void Draw(const glm::mat4 &topMat, DrawContext &ctx) override;
 };
 
+struct EngineStats {
+  float frametime;
+  float mesh_draw_time;
+  int triangle_count;
+  int drawcall_count;
+  float scene_update_time;
+};
+
 struct GLTFMetallic_Roughness {
   MaterialPipeline opaquePipeline;
   MaterialPipeline transparentPipeline;
@@ -119,6 +127,8 @@ public:
                               VkImageUsageFlags usage, bool mipmapped = false);
 
   void destroy_image(const AllocatedImage &img);
+
+  EngineStats stats{};
 
 private:
   std::mt19937 rnd;
