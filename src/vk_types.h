@@ -32,9 +32,9 @@
   } while (0)
 
 struct Bounds {
-  glm::vec3 origin;
-  float sphereRadius;
-  glm::vec3 extents;
+  glm::vec3 origin{0.f};
+  float sphereRadius{0.f};
+  glm::vec3 extents{0.f};
 };
 
 struct ComputePushConstants {

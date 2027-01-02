@@ -78,9 +78,9 @@ bool isVisible(const RenderObject &obj, const glm::mat4 &viewproj) {
         glm::vec4(obj.bounds.origin + (corners[c] * obj.bounds.extents), 1.f);
 
     // perspective correction
-    v.x = v.x / abs(v.w);
-    v.y = v.y / abs(v.w);
-    v.z = v.z / abs(v.w);
+    v.x = v.x / (v.w);
+    v.y = v.y / (v.w);
+    v.z = v.z / (v.w);
 
     min = glm::min(glm::vec3{v.x, v.y, v.z}, min);
     max = glm::max(glm::vec3{v.x, v.y, v.z}, max);
@@ -448,31 +448,43 @@ void VulkanEngine::init_swapchain() {
 }
 
 void VulkanEngine::create_swapchain(uint32_t width, uint32_t height) {
-  vkb::SwapchainBuilder swapchainBuilder{
-      _chosenGPU,
-      _device,
-      _surface,
-  };
+  bool outOfRetrys = true;
+  for (int i = 0; i < 5; i++) {
+    vkb::SwapchainBuilder swapchainBuilder{
+        _chosenGPU,
+        _device,
+        _surface,
+    };
 
-  swapchainBuilder.set_desired_min_image_count(FRAME_OVERLAP);
-  _swapchainImageFormat = VK_FORMAT_B8G8R8A8_UNORM;
+    swapchainBuilder.set_desired_min_image_count(FRAME_OVERLAP);
+    swapchainBuilder.set_required_min_image_count(FRAME_OVERLAP);
+    _swapchainImageFormat = VK_FORMAT_B8G8R8A8_UNORM;
 
-  vkb::Swapchain vkbSwapchain =
-      swapchainBuilder
-          .set_desired_format(VkSurfaceFormatKHR{
-              .format = _swapchainImageFormat,
-              .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
-          })
-          .set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR)
-          .set_desired_extent(width, height)
-          .add_image_usage_flags(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
-          .build()
-          .value();
+    vkb::Swapchain vkbSwapchain =
+        swapchainBuilder
+            .set_desired_format(VkSurfaceFormatKHR{
+                .format = _swapchainImageFormat,
+                .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+            })
+            .set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR)
+            .set_desired_extent(width, height)
+            .add_image_usage_flags(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+            .build()
+            .value();
 
-  _swapchainExtent = vkbSwapchain.extent;
-  _swapchain = vkbSwapchain.swapchain;
-  _swapchainImages = vkbSwapchain.get_images().value();
-  _swapchainImageViews = vkbSwapchain.get_image_views().value();
+    _swapchainExtent = vkbSwapchain.extent;
+    _swapchain = vkbSwapchain.swapchain;
+    _swapchainImages = vkbSwapchain.get_images().value();
+    _swapchainImageViews = vkbSwapchain.get_image_views().value();
+    if (vkbSwapchain.image_count != FRAME_OVERLAP) {
+      continue;
+    }
+    outOfRetrys = false;
+    break;
+  }
+  if (outOfRetrys) {
+    abort();
+  }
 }
 
 void VulkanEngine::make_draw_image(bool isResize) {
@@ -1205,9 +1217,9 @@ void VulkanEngine::update_scene() {
   mainCamera->update();
 
   glm::mat4 model = glm::mat4(1.0f);
-  model = glm::translate(model, monkey_model.location);
-  model *= monkey_model.createYawPitchRotation();
-  loadedNodes["Suzanne"]->Draw(model, mainDrawContext);
+  // model = glm::translate(model, monkey_model.location);
+  // model *= monkey_model.createYawPitchRotation();
+  // loadedNodes["Suzanne"]->Draw(model, mainDrawContext);
   model = glm::mat4(1.0f);
   model = glm::translate(model, glm::vec3(0.0, 0.0, -50.0));
   loadedScenes["structure"]->Draw(model, mainDrawContext);
@@ -1278,6 +1290,30 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd) {
               } else {
                 return A.material < B.material;
               }
+            });
+  std::vector<uint32_t> transparent_draws;
+  for (int i = 0; i < mainDrawContext.TransparentSurfaces.size(); i++) {
+    if (isVisible(mainDrawContext.TransparentSurfaces[i], sceneData.projview)) {
+      transparent_draws.push_back(i);
+    }
+  }
+  // TODO: test and switch to hybrid sorting by z as well as material if needed
+  std::sort(transparent_draws.begin(), transparent_draws.end(),
+            [&](const auto &iA, const auto &iB) {
+              const RenderObject &A = mainDrawContext.TransparentSurfaces[iA];
+              const RenderObject &B = mainDrawContext.TransparentSurfaces[iB];
+              const float za = (sceneData.projview * A.transform *
+                                glm::vec4(A.bounds.origin, 1.0))
+                                   .z;
+              const float zb = (sceneData.projview * B.transform *
+                                glm::vec4(B.bounds.origin, 1.0))
+                                   .z;
+              return za < zb;
+              // if (A.material == B.material) {
+              //   return A.indexBuffer < B.indexBuffer;
+              // } else {
+              //   return A.material < B.material;
+              // }
             });
 
   auto start = std::chrono::system_clock::now();
@@ -1404,8 +1440,8 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd) {
     draw(mainDrawContext.OpaqueSurfaces[r]);
   }
 
-  for (auto &r : mainDrawContext.TransparentSurfaces) {
-    draw(r);
+  for (auto &r : transparent_draws) {
+    draw(mainDrawContext.TransparentSurfaces[r]);
   }
 
   vkCmdEndRendering(cmd);
@@ -1645,6 +1681,8 @@ void VulkanEngine::run() {
                              100.0f, 800.0f);
           ImGui::SliderFloat("FOV", (float *)&fov_user, 0, 180.f);
         }
+
+        ImGui::SliderFloat("movespeed", (float *)&mainCamera->speed, 0.05, 1.f);
         ImGui::End();
       }
 

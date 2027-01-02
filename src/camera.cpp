@@ -62,16 +62,16 @@ glm::vec3 Camera::getVel() { return this->velocity; }
 void Camera::processSDLEvent(SDL_Event &e) {
   if (e.type == SDL_KEYDOWN) {
     if (e.key.keysym.sym == SDLK_w) {
-      this->velocity.z = -1;
+      this->velocity.z = -1 * speed;
     }
     if (e.key.keysym.sym == SDLK_s) {
-      this->velocity.z = 1;
+      this->velocity.z = 1 * speed;
     }
     if (e.key.keysym.sym == SDLK_a) {
-      this->velocity.x = -1;
+      this->velocity.x = -1 * speed;
     }
     if (e.key.keysym.sym == SDLK_d) {
-      this->velocity.x = 1;
+      this->velocity.x = 1 * speed;
     }
   }
 

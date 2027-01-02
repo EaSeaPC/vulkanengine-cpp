@@ -20,7 +20,7 @@
 #include "vk_loader.h"
 
 constexpr unsigned int FRAME_OVERLAP = 3;
-constexpr bool RESIZABLE = false;
+constexpr bool RESIZABLE = true;
 
 struct MeshNode : public Node {
   std::shared_ptr<MeshAsset> mesh;
